@@ -42,11 +42,40 @@ Every workflow sets `defaults: run: shell: bash`, which runs each step with
 ```
 
 Runners are pinned (`ubuntu-26.04`, `macos-latest`), so a new toolchain
-arrives through an explicit workflow change. Jobs use the compilers and
-cppcheck the runner image ships, which can trail upstream releases (the
-ubuntu-26.04 image has GCC 13–15, Clang 20–22 and cppcheck 2.19 from the
-Ubuntu archive); newer versions join the matrices when the image carries
-them.
+arrives through an explicit workflow change. Jobs build with the
+compilers, CMake and make the runner image ships, which can trail upstream
+releases (the ubuntu-26.04 image has GCC 13–15 and Clang 20–22, with
+`gcc` = GCC 15 and `clang` = Clang 21; on macOS `gcc` and `clang` are both
+Apple Clang); newer versions join the matrices when the image carries
+them. apt installs only the two tools the Ubuntu image lacks, valgrind
+(nightly) and cppcheck 2.19 from the Ubuntu archive (CI). The image
+configures apt to fail over between archive mirrors, so the install steps
+use apt's settings as the image ships them.
+
+### Reliability: setup failures versus check failures
+
+Every job has a `timeout-minutes` a few times its usual duration, so a
+hung test fails its job instead of holding a runner for GitHub's six-hour
+default.
+
+A job can fail in a **setup** step (GitHub provisioning the runner, the
+checkout, a package install, setting up uv, an artifact upload), which
+says nothing about the code, or in a **check** step (a build, test or
+analysis), which does. The
+[Rerun Setup Failures](#4-rerun-setup-failures-rerun-setup-failuresyml)
+workflow reruns a failed CI or nightly run's failed jobs once, on fresh
+runners, when every failure was a setup failure, so a broken runner or a
+mirror outage does not leave a red run. A check failure, a timeout or an
+invalid workflow is never rerun: a real failure would only fail again,
+and a test that passes on a second try is a flaky test to fix, not to
+hide.
+
+The classification reads step names, so workflow steps follow a naming
+rule: steps that depend on the runner or the network are named
+`Checkout ...`, `Install ...`, `Set up ...` or `Upload ...`, and no
+build, test or analysis step starts with those words. A step outside the
+rule counts as a check, so a misnamed step can only prevent a rerun,
+never cause one.
 
 ---
 
@@ -61,7 +90,7 @@ them.
 | Compiler Warnings | Ubuntu, macOS | `varintdev warnings gcc clang` |
 | Unit Tests | Ubuntu, macOS | `varintdev ctest both`, then `varintdev ctest uninit` |
 | Examples | Ubuntu, macOS | `scripts/test/test_all_comprehensive.sh` |
-| CMake Build | Ubuntu, macOS × gcc, clang | Release configure, build, `ctest`, `varint-test-comprehensive` |
+| CMake Build | Ubuntu × gcc, clang; macOS × clang | Release configure, build, `ctest`, `varint-test-comprehensive` |
 | ThreadSanitizer | Ubuntu | `varintdev ctest tsan` |
 | Static Analysis | Ubuntu | `varintdev cppcheck` |
 | Devtools | Ubuntu | `ruff format --check`, `ruff check`, `mypy` on `devtools/src`; `varintdev workflows` |
@@ -69,7 +98,8 @@ them.
 
 **Compiler Warnings** compiles every `src/*.c` on its own with
 `-Werror`. The flag set follows what the compiler is, not its name (on macOS
-`gcc` is Apple Clang):
+`gcc` is Apple Clang, so `varintdev warnings` reports it as the same
+compiler as `clang` and checks it once):
 
 ```
 GCC:   -O2 -Wall -Wextra -Werror
@@ -117,9 +147,24 @@ build files) as a 90-day artifact.
 |-----|--------------|
 | Extended Sanitizers | `varintdev ctest <mode>` for each of asan, ubsan, tsan, uninit, plus every example |
 | Compiler Matrix | `varintdev warnings <cc>` for each compiler the image ships: gcc-13, gcc-14, gcc-15, clang-20, clang-21, clang-22 |
-| Performance Benchmarks | `varintCompare` at `-O3` |
-| Valgrind | `varintdev ctest valgrind`: every unit test under memcheck, errors and definite/indirect leaks fail |
+| Performance Benchmarks | `varintCompare` at `-O3`; it asserts every encode/decode round trip, so a crash or failed assertion fails the job |
+| Valgrind | `varintdev ctest valgrind`: every unit test under memcheck, errors and definite/indirect leaks fail; prints each test's duration |
 | Nightly Summary | fails if any job above failed or was cancelled |
+
+---
+
+### 4. Rerun Setup Failures (rerun-setup-failures.yml)
+
+**Trigger**: a Comprehensive CI/CD or Nightly Extended Testing run
+completes with a failure on its first attempt
+
+Runs `varintdev rerun <run-id>`, which classifies each failed job of that
+run (see
+[Reliability](#reliability-setup-failures-versus-check-failures)) and
+reruns the failed jobs, plus the summary job that needs them, only when
+every failure was in a setup step. The job log lists each failed job with
+its cause and states whether it reran. A rerun is the run's second
+attempt, so it is never rerun again.
 
 ---
 
@@ -133,6 +178,7 @@ uv run --project devtools varintdev cppcheck              # static analysis
 uv run --project devtools varintdev ctest both uninit     # unit test modes
 uv run --project devtools varintdev ctest --list none     # registered tests
 uv run --project devtools varintdev ci-logs [RUN_ID]      # diagnose a CI run
+uv run --project devtools varintdev rerun --dry-run RUN_ID  # would a rerun help?
 uv run --project devtools varintdev versions              # what is behind upstream
 uv run --project devtools varintdev check                 # every CI gate, locally
 ```
@@ -142,8 +188,9 @@ uv run --project devtools varintdev check                 # every CI gate, local
 
 `ci-logs` downloads every job log and annotation of a run (default: the
 newest run of the current branch) into `ci_logs/<run-id>/` and reports
-failed jobs and steps, failed ctest suites, every compiler and cppcheck
-diagnostic grouped by check and file, and annotations above notice level.
+each failed job with its failed steps and cause (`setup`, `check` or
+`workflow`), failed ctest suites, every compiler and cppcheck diagnostic
+grouped by check and file, and annotations above notice level.
 
 The CMake targets `varint-check-warnings` and `varint-check` call the same
 commands.
@@ -198,7 +245,7 @@ README.md displays real-time status:
 ✅ Unit Tests:         every ctest suite under ASan+UBSan, uninit, TSan
 ✅ Static Analysis:    zero cppcheck findings
 ✅ Examples:           every example passes under ASan+UBSan
-✅ Build:              CMake build and ctest on Linux and macOS, gcc and clang
+✅ Build:              CMake build and ctest on Linux (gcc, clang) and macOS (Apple Clang)
 ```
 
 **Manual Review** (human reviewer):
@@ -235,6 +282,17 @@ README.md displays real-time status:
 
 Start with `uv run --project devtools varintdev ci-logs <run-id>`: it names
 the failed jobs, steps and ctest suites and lists every diagnostic.
+
+### Setup Failure
+
+A job `ci-logs` marks `setup` failed before or after the checks, not in
+them. The Rerun Setup Failures workflow has already rerun it once; its
+run log states the decision. If the rerun failed in setup too, read the
+failed step's log (an apt step whose `apt-get update` fetches no Ubuntu
+archive lists ran on a runner with broken package sources) and rerun
+again once the runner image or mirror is healthy. A `workflow` failure
+means a `uses:` reference does not resolve; `varintdev workflows` finds
+it before a push.
 
 ### Compiler Warnings Failure
 
@@ -327,6 +385,14 @@ uv run --project devtools varintdev ctest both uninit tsan
 - `.github/workflows/ci.yml` - Main CI
 - `.github/workflows/release.yml` - Release validation
 - `.github/workflows/nightly.yml` - Extended testing
+- `.github/workflows/rerun-setup-failures.yml` - Reruns CI and nightly
+  runs that failed only in setup steps
+
+New jobs set `timeout-minutes`, and new steps follow the setup-step naming
+rule in
+[Reliability](#reliability-setup-failures-versus-check-failures). A tool
+the runner image lacks is installed from apt in a step named
+`Install <tool>`; a tool the image ships is used as shipped.
 
 Before pushing, `varintdev workflows` validates the YAML and resolves every
 referenced action, and `varintdev check` runs every gate. Third-party

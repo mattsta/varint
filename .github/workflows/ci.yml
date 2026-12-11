@@ -8,6 +8,13 @@ on:
 
 # An explicit bash shell runs every step with -eo pipefail, so a command
 # piped into tee still fails its step.
+#
+# Jobs build with the compilers, CMake and make the runner images ship
+# (on macOS, gcc and clang are both Apple Clang) and install from apt only
+# what the image lacks (cppcheck). Setup steps are named "Checkout ...",
+# "Install ...", "Set up ..." or "Upload ..." so `varintdev rerun` can
+# tell a setup failure, which the rerun-setup-failures workflow retries
+# once, from a check failure.
 defaults:
   run:
     shell: bash
@@ -19,6 +26,7 @@ jobs:
   compiler-warnings:
     name: Compiler Warnings (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -27,20 +35,6 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
-
-      - name: Install dependencies (Ubuntu)
-        if: startsWith(matrix.os, 'ubuntu')
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc clang cmake build-essential
-
-      - name: Install dependencies (macOS)
-        if: startsWith(matrix.os, 'macos')
-        run: |
-          brew untap aws/tap 2>/dev/null || true
-          for pkg in gcc llvm cmake; do
-            brew list "$pkg" >/dev/null 2>&1 || brew install "$pkg"
-          done
 
       - name: Set up uv
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
@@ -55,6 +49,7 @@ jobs:
   unit-tests:
     name: Unit Tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -63,20 +58,6 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
-
-      - name: Install dependencies (Ubuntu)
-        if: startsWith(matrix.os, 'ubuntu')
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc cmake build-essential
-
-      - name: Install dependencies (macOS)
-        if: startsWith(matrix.os, 'macos')
-        run: |
-          brew untap aws/tap 2>/dev/null || true
-          for pkg in gcc cmake; do
-            brew list "$pkg" >/dev/null 2>&1 || brew install "$pkg"
-          done
 
       - name: Set up uv
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
@@ -94,6 +75,7 @@ jobs:
   examples-comprehensive:
     name: Examples (${{ matrix.os }}, sanitizers)
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -102,20 +84,6 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
-
-      - name: Install dependencies (Ubuntu)
-        if: startsWith(matrix.os, 'ubuntu')
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc cmake build-essential
-
-      - name: Install dependencies (macOS)
-        if: startsWith(matrix.os, 'macos')
-        run: |
-          brew untap aws/tap 2>/dev/null || true
-          for pkg in gcc cmake; do
-            brew list "$pkg" >/dev/null 2>&1 || brew install "$pkg"
-          done
 
       - name: Run comprehensive example tests
         timeout-minutes: 15
@@ -130,34 +98,26 @@ jobs:
           name: comprehensive-test-output-${{ matrix.os }}
           path: comprehensive_test_output.log
           retention-days: 30
+          if-no-files-found: ignore
 
-  # Build System Verification
+  # Build System Verification. macOS builds only with clang: its gcc is
+  # Apple Clang, so a gcc entry would repeat the clang build.
   build-verification:
     name: CMake Build (${{ matrix.os }}, ${{ matrix.compiler }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-26.04, macos-latest]
         compiler: [gcc, clang]
+        exclude:
+          - os: macos-latest
+            compiler: gcc
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
-
-      - name: Install dependencies (Ubuntu)
-        if: startsWith(matrix.os, 'ubuntu')
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc clang cmake build-essential
-
-      - name: Install dependencies (macOS)
-        if: startsWith(matrix.os, 'macos')
-        run: |
-          brew untap aws/tap 2>/dev/null || true
-          for pkg in gcc llvm cmake; do
-            brew list "$pkg" >/dev/null 2>&1 || brew install "$pkg"
-          done
 
       - name: Set compiler environment
         run: |
@@ -185,15 +145,11 @@ jobs:
   thread-sanitizer:
     name: ThreadSanitizer (ubuntu-26.04)
     runs-on: ubuntu-26.04
+    timeout-minutes: 30
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
-
-      - name: Install dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc cmake build-essential
 
       # TSan's shadow-memory layout does not fit the kernel's default
       # 32-bit mmap randomization.
@@ -214,6 +170,7 @@ jobs:
   static-analysis:
     name: Static Analysis (cppcheck)
     runs-on: ubuntu-26.04
+    timeout-minutes: 20
 
     steps:
       - name: Checkout code
@@ -241,11 +198,13 @@ jobs:
           name: static-analysis
           path: cppcheck_output.log
           retention-days: 30
+          if-no-files-found: ignore
 
   # Lint and type-check the Python tooling the other jobs run
   devtools:
     name: Devtools (ruff + mypy)
     runs-on: ubuntu-26.04
+    timeout-minutes: 10
 
     steps:
       - name: Checkout code
@@ -277,6 +236,7 @@ jobs:
   summary:
     name: CI Summary
     runs-on: ubuntu-26.04
+    timeout-minutes: 5
     needs:
       - compiler-warnings
       - unit-tests

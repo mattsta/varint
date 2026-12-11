@@ -42,7 +42,9 @@ matrix does not test). The update procedure is the runbook in
 Compiles every `src/*.c` on its own with the compiler family's strict flag
 set and `-Werror`; any diagnostic fails. Defaults to `gcc clang`. The flag
 set follows what the compiler is, not its name (on macOS `gcc` is Apple
-Clang and gets the Clang flags).
+Clang and gets the Clang flags). A compiler whose `--version` output
+matches one already checked in the same run is the same compiler, so it
+is reported and skipped.
 
 ```bash
 varintdev warnings                 # gcc and clang
@@ -72,15 +74,32 @@ ctest suite. `src/CMakeLists.txt` is the only test list.
 | `leaks` | Debug, each test under the macOS `leaks` tool | allocations still leaked at exit (macOS ASan has no LeakSanitizer) |
 
 `--list` prints each registered test's command and working directory from
-an already-configured mode.
+an already-configured mode. The `valgrind` and `leaks` modes, which run
+each test under the tool themselves, print every test's duration and the
+total wall time.
 
 ### `ci-logs [RUN_ID] [--workflow FILE]`
 
 Downloads every job log and annotation of a GitHub Actions run (default:
 newest `ci.yml` run of the current branch) into `ci_logs/<run-id>/`, then reports
-failed jobs and steps, failed ctest suites, every compiler and cppcheck
-diagnostic grouped by check and file, and annotations above notice level.
-Requires an authenticated `gh`.
+each failed job with its failed steps and cause (see `rerun`), failed
+ctest suites, every compiler and cppcheck diagnostic grouped by check and
+file, and annotations above notice level. Requires an authenticated `gh`.
+
+### `rerun RUN_ID [--dry-run]`
+
+Classifies each failed job of a run by cause and reruns the failed jobs
+only when every cause is `setup`:
+
+| Cause | Meaning | Rerun |
+|-------|---------|-------|
+| `setup` | a setup step failed (`Set up job`, `Checkout ...`, `Install ...`, `Set up ...`, `Upload ...`, `Post ...`), or the job lost its runner | yes, once |
+| `check` | a build, test or analysis step failed, or the job was cancelled or timed out | never |
+| `workflow` | GitHub could not resolve a `uses:` action | never |
+
+Only a failed run's first attempt is rerun. The Rerun Setup Failures
+workflow calls this after every failed CI and nightly run; `--dry-run`
+prints the decision without starting a rerun.
 
 ## Development
 

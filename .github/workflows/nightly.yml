@@ -8,6 +8,12 @@ on:
 
 # An explicit bash shell runs every step with -eo pipefail, so a command
 # piped into tee still fails its step.
+#
+# Jobs build with the GCC, Clang, CMake and make the ubuntu-26.04 image
+# ships and install from apt only what the image lacks (valgrind). Setup
+# steps are named "Checkout ...", "Install ...", "Set up ..." or
+# "Upload ..." so `varintdev rerun` can tell a setup failure, which the
+# rerun-setup-failures workflow retries once, from a check failure.
 defaults:
   run:
     shell: bash
@@ -16,6 +22,7 @@ jobs:
   extended-sanitizer-testing:
     name: Extended Sanitizers (${{ matrix.mode }})
     runs-on: ubuntu-26.04
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -24,11 +31,6 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
-
-      - name: Install dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc clang cmake build-essential
 
       # TSan's shadow-memory layout does not fit the kernel's default
       # 32-bit mmap randomization.
@@ -61,6 +63,7 @@ jobs:
             comprehensive_output.log
             all_tests_output.log
           retention-days: 7
+          if-no-files-found: ignore
 
   # One job per compiler the ubuntu-26.04 image ships
   # (actions/runner-images: images/ubuntu/Ubuntu2604-Readme.md). This trails
@@ -69,6 +72,7 @@ jobs:
   compiler-matrix:
     name: Compiler Matrix (${{ matrix.compiler }})
     runs-on: ubuntu-26.04
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -94,19 +98,18 @@ jobs:
           name: compiler-matrix-${{ matrix.compiler }}
           path: ${{ matrix.compiler }}_results.log
           retention-days: 7
+          if-no-files-found: ignore
 
+  # varintCompare asserts every encode/decode round trip, so a crash or a
+  # failed assertion fails the job.
   performance-benchmarks:
     name: Performance Benchmarks
     runs-on: ubuntu-26.04
+    timeout-minutes: 20
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
-
-      - name: Install dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc cmake build-essential valgrind
 
       - name: Build performance tests
         run: |
@@ -121,9 +124,7 @@ jobs:
 
       - name: Run performance benchmarks
         timeout-minutes: 10
-        run: |
-          echo "=== Performance Benchmarks ===" | tee perf_results.log
-          timeout 300 ./varintCompare_perf 100 2>&1 | tee -a perf_results.log || true
+        run: ./varintCompare_perf 2>&1 | tee perf_results.log
 
       - name: Upload performance results
         if: always()
@@ -132,19 +133,21 @@ jobs:
           name: performance-benchmarks
           path: perf_results.log
           retention-days: 30
+          if-no-files-found: ignore
 
   valgrind-analysis:
     name: Valgrind Memory Analysis
     runs-on: ubuntu-26.04
+    timeout-minutes: 75
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      - name: Install dependencies
+      - name: Install valgrind
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc cmake build-essential valgrind
+          sudo apt-get install -y valgrind
 
       - name: Set up uv
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
@@ -168,6 +171,7 @@ jobs:
   summary:
     name: Nightly Summary
     runs-on: ubuntu-26.04
+    timeout-minutes: 5
     needs: [extended-sanitizer-testing, compiler-matrix, performance-benchmarks, valgrind-analysis]
     if: always()
 

@@ -1,0 +1,42 @@
+name: Rerun Setup Failures
+
+# When a CI or nightly run's first attempt fails, `varintdev rerun` reruns
+# its failed jobs on fresh runners if every failure was in a setup step
+# (runner provisioning, checkout, package installs, setting up uv,
+# artifact uploads). A failed build, test or analysis step, a timeout and
+# an invalid workflow are never rerun; the job log states the decision.
+on:
+  workflow_run:
+    workflows: [Comprehensive CI/CD, Nightly Extended Testing]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  rerun:
+    name: Rerun setup failures
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt == 1
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          enable-cache: true
+          cache-dependency-glob: devtools/uv.lock
+
+      - name: Rerun the failed jobs if only setup steps failed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: uv run --project devtools --locked --no-dev varintdev rerun ${{ github.event.workflow_run.id }}

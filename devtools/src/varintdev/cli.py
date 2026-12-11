@@ -11,6 +11,7 @@ from varintdev import (
     ci_logs,
     cppcheck,
     ctest,
+    rerun,
     versions,
     warnings,
     workflows,
@@ -41,6 +42,10 @@ def _ctest(args: argparse.Namespace) -> int:
     for mode in args.modes:
         status |= action(ctest.Mode(mode))
     return status
+
+
+def _rerun(args: argparse.Namespace) -> int:
+    return rerun.rerun(args.run_id, dry_run=args.dry_run)
 
 
 def _warnings(args: argparse.Namespace) -> int:
@@ -116,6 +121,19 @@ def parser() -> argparse.ArgumentParser:
         help="print each mode's registered test commands instead of running",
     )
     tests.set_defaults(handler=_ctest)
+
+    again = commands.add_parser(
+        "rerun",
+        help="rerun a failed run's jobs once if only setup steps failed "
+        "(never for build or test failures)",
+    )
+    again.add_argument("run_id", type=int, help="GitHub Actions run id")
+    again.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="report the decision without starting a rerun",
+    )
+    again.set_defaults(handler=_rerun)
 
     warn = commands.add_parser(
         "warnings", help="compile every src/*.c with strict warnings as errors"
