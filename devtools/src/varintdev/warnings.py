@@ -3,7 +3,9 @@
 Every src/*.c is compiled on its own (-c) with the compiler family's
 strict flag set and -Werror; any diagnostic fails the check. The flag set
 follows what the compiler is, not what it is called: on macOS "gcc" is
-Apple Clang and gets the Clang flags.
+Apple Clang and gets the Clang flags. A command whose --version output
+matches an earlier one in the same check is the same compiler with the
+same flags, so it is reported and skipped rather than compiled again.
 """
 
 import shutil
@@ -42,6 +44,8 @@ class Compiler:
     command: str
     family: Family
     version: str
+    # The full --version output: equal banners are the same compiler.
+    banner: str
 
     @classmethod
     def detect(cls, command: str) -> "Compiler":
@@ -51,7 +55,7 @@ class Compiler:
             [command, "--version"], text=True, capture_output=True, check=True
         ).stdout
         family = Family.CLANG if "clang" in banner.lower() else Family.GCC
-        return cls(command, family, banner.splitlines()[0])
+        return cls(command, family, banner.splitlines()[0], banner)
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,8 +89,14 @@ def _compile(compiler: Compiler, source: Path) -> FileResult:
 def check(compiler_commands: list[str]) -> int:
     sources = sorted(SRC_DIR.glob("*.c"))
     failures = 0
+    checked: dict[str, str] = {}
     for command in compiler_commands:
         compiler = Compiler.detect(command)
+        if (same := checked.get(compiler.banner)) is not None:
+            print(f"== {command}: {compiler.version}")
+            print(f"   same compiler as {same}, already checked; skipped")
+            continue
+        checked[compiler.banner] = command
         print(f"== {command}: {compiler.version} ({compiler.family.value} flags)")
         print(f"   {' '.join(FLAGS[compiler.family])}")
         with ThreadPoolExecutor(max_workers=cpu_count()) as pool:

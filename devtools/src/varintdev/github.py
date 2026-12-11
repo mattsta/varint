@@ -66,6 +66,8 @@ class Run:
     status: str
     conclusion: str | None
     url: str
+    # 1 for the original run, then one more for each rerun.
+    attempt: int
 
 
 def latest_run(branch: str, workflow: str) -> Run:
@@ -97,6 +99,17 @@ def get_run(run_id: int) -> Run:
         status=data["status"],
         conclusion=data["conclusion"],
         url=data["html_url"],
+        attempt=data["run_attempt"],
+    )
+
+
+def rerun_failed_jobs(run_id: int) -> None:
+    """Start a new attempt of the run's failed jobs and the jobs needing them."""
+    _gh(
+        "api",
+        "--method",
+        "POST",
+        f"repos/{{owner}}/{{repo}}/actions/runs/{run_id}/rerun-failed-jobs",
     )
 
 

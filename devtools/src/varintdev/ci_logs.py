@@ -1,8 +1,10 @@
 """Fetch a CI run's logs and report what went wrong.
 
 Writes ci_logs/<run-id>/ with one log per job, annotations.json and
-diagnostics.txt, then prints failed jobs and steps, compiler and analyzer
-diagnostics, failed ctest suites, and every annotation above notice level.
+diagnostics.txt, then prints each failed job with its failed steps and
+whether the failure was in setup (runner, network) or in a check, then
+compiler and analyzer diagnostics, failed ctest suites, and every
+annotation above notice level.
 """
 
 import json
@@ -11,7 +13,7 @@ import subprocess
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from varintdev import diagnostics, github
+from varintdev import diagnostics, github, rerun
 from varintdev.repo import REPO_ROOT
 
 LOG_ROOT = REPO_ROOT / "ci_logs"
@@ -22,8 +24,9 @@ _TEST_FAILURES = (
         r"Test +#\d+: (?P<name>\S+) \.+\s*\*+"
         r"(?P<reason>Failed|Exception|Timeout|SEGFAULT|Not Run)"
     ),
-    # varintdev ctest's launcher modes (valgrind, leaks): "  name  FAILED (99)".
-    re.compile(r"^\s+(?P<name>[\w.-]+)\s+(?P<reason>FAILED \(-?\d+\))$"),
+    # varintdev ctest's launcher modes (valgrind, leaks):
+    # "  name  FAILED (99)  12.3s".
+    re.compile(r"^\s+(?P<name>[\w.-]+)\s+(?P<reason>FAILED \(-?\d+\))(?:\s+[\d.]+s)?$"),
 )
 
 
@@ -59,9 +62,9 @@ class Report:
             "Jobs:",
         ]
         out += [f"  {job.conclusion or job.status:<10} {job.name}" for job in self.jobs]
-        failed = [(j, s) for j in self.jobs for s in j.failed_steps]
-        out += ["", "Failed steps:"]
-        out += [f"  {j.name}: {s.name}" for j, s in failed] or ["  none"]
+        found = rerun.failures(self.jobs, self.annotations)
+        out += ["", f"Failed jobs ({rerun.LEGEND}):"]
+        out += [f"  {f.describe()}" for f in found] or ["  none"]
         out += ["", "Failed tests:"]
         out += [f"  {f.job}: {f.test} ({f.reason})" for f in self.test_failures] or [
             "  none"

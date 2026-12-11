@@ -9,6 +9,9 @@ on:
 
 # An explicit bash shell runs every step with -eo pipefail, so a command
 # piped into tee still fails its step.
+#
+# Jobs build with the compilers, CMake and make the runner images ship
+# (on macOS, gcc and clang are both Apple Clang).
 defaults:
   run:
     shell: bash
@@ -17,6 +20,7 @@ jobs:
   release-verification:
     name: Release Build & Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     strategy:
       fail-fast: true
       matrix:
@@ -25,20 +29,6 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
-
-      - name: Install dependencies (Ubuntu)
-        if: startsWith(matrix.os, 'ubuntu')
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc clang cmake build-essential
-
-      - name: Install dependencies (macOS)
-        if: startsWith(matrix.os, 'macos')
-        run: |
-          brew untap aws/tap 2>/dev/null || true
-          for pkg in gcc llvm cmake; do
-            brew list "$pkg" >/dev/null 2>&1 || brew install "$pkg"
-          done
 
       - name: Set up uv
         uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
@@ -81,6 +71,7 @@ jobs:
   release-quality-gate:
     name: Release Quality Gate
     runs-on: ubuntu-26.04
+    timeout-minutes: 5
     needs: [release-verification]
 
     steps:

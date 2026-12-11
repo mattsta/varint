@@ -26,6 +26,7 @@ import json
 import platform
 import shutil
 import subprocess
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -85,6 +86,7 @@ class TestResult:
     test: TestCommand
     returncode: int
     output: str
+    seconds: float
 
 
 def _junk_heap_env() -> dict[str, str]:
@@ -137,6 +139,7 @@ def registered_tests(build_dir: Path) -> list[TestCommand]:
 
 
 def _run_launched(launcher: tuple[str, ...], test: TestCommand) -> TestResult:
+    start = time.monotonic()
     result = subprocess.run(
         [*launcher, *test.argv],
         cwd=test.cwd,
@@ -144,17 +147,24 @@ def _run_launched(launcher: tuple[str, ...], test: TestCommand) -> TestResult:
         capture_output=True,
         check=False,
     )
-    return TestResult(test, result.returncode, result.stdout + result.stderr)
+    return TestResult(
+        test,
+        result.returncode,
+        result.stdout + result.stderr,
+        time.monotonic() - start,
+    )
 
 
 def _run_with_launcher(inst: Instrumentation, build_dir: Path) -> bool:
     tests = registered_tests(build_dir)
     print(f"Running {len(tests)} tests under {' '.join(inst.launcher)}")
+    start = time.monotonic()
     with ThreadPoolExecutor(max_workers=cpu_count()) as pool:
         results = list(pool.map(partial(_run_launched, inst.launcher), tests))
     for result in results:
         status = "ok" if result.returncode == 0 else f"FAILED ({result.returncode})"
-        print(f"  {result.test.name:<28} {status}")
+        print(f"  {result.test.name:<28} {status:<12} {result.seconds:7.1f}s")
+    print(f"{len(results)} tests in {time.monotonic() - start:.1f}s wall time")
     failed = [r for r in results if r.returncode != 0]
     for result in failed:
         print(f"-- {result.test.name}")
